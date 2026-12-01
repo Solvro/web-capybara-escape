@@ -348,11 +348,15 @@ export class Main extends Phaser.Scene {
         this.enemies.get(message.id)?.syncState(message);
       });
 
-      this.listen("roomReset", () => {
+      const resync = () => {
         this.resetGraphics();
-
         this.room.send("getMapInfo");
-      });
+      };
+
+      this.listen("roomReset", resync);
+
+      this.room.onReconnect(resync);
+      this.roomListeners.push(() => this.room.onReconnect.remove(resync));
 
       this.listen("cablesUpdate", (cables: MessageCablesUpdate) => {
         for (const cableUpdate of cables.cables) {
