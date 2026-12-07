@@ -1,7 +1,9 @@
 import type {
   CreateScreenSequenceInput,
   LevelSummary,
+  QuestionDocument,
   ScreenSequenceDto,
+  ScreenType,
 } from "@capybara/shared";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { useState } from "react";
@@ -9,9 +11,15 @@ import { useState } from "react";
 import { CustomInput } from "../../ui/custom-input";
 import { CustomSelect } from "../../ui/custom-select";
 
+interface ScreenDraft {
+  type: ScreenType;
+  value: string;
+}
+
 interface CreatorSchemeFormModalProps {
   scheme: ScreenSequenceDto | null;
   levels: LevelSummary[];
+  questions: QuestionDocument[];
   isSaving: boolean;
   errorMessage: string | null;
   onClose: () => void;
@@ -21,6 +29,7 @@ interface CreatorSchemeFormModalProps {
 export function CreatorSchemeFormModal({
   scheme,
   levels,
+  questions,
   isSaving,
   errorMessage,
   onClose,
@@ -28,23 +37,27 @@ export function CreatorSchemeFormModal({
 }: CreatorSchemeFormModalProps) {
   const [slug, setSlug] = useState(scheme?.slug ?? "");
   const [description, setDescription] = useState(scheme?.description ?? "");
-  const [levelSlugs, setLevelSlugs] = useState<string[]>(() =>
+  const [screens, setScreens] = useState<ScreenDraft[]>(() =>
     scheme
       ? [...scheme.screens]
           .sort((a, b) => a.sequence - b.sequence)
-          .map((screen) => screen.levelSlug ?? "")
-      : [""],
+          .map((screen) =>
+            screen.type === "question"
+              ? { type: "question", value: screen.questionId ?? "" }
+              : { type: "level", value: screen.levelSlug ?? "" },
+          )
+      : [{ type: "level", value: "" }],
   );
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const setLevelAt = (index: number, levelSlug: string) => {
-    setLevelSlugs((prev) =>
-      prev.map((value, i) => (i === index ? levelSlug : value)),
+  const setValueAt = (index: number, value: string) => {
+    setScreens((prev) =>
+      prev.map((screen, i) => (i === index ? { ...screen, value } : screen)),
     );
   };
 
-  const moveLevel = (index: number, offset: -1 | 1) => {
-    setLevelSlugs((prev) => {
+  const moveScreen = (index: number, offset: -1 | 1) => {
+    setScreens((prev) => {
       const target = index + offset;
       if (target < 0 || target >= prev.length) return prev;
       const next = [...prev];
@@ -53,13 +66,16 @@ export function CreatorSchemeFormModal({
     });
   };
 
-  const levelOptions = (current: string) => {
-    const options = levels.map((level) => ({
-      value: level.slug,
-      label: level.name,
-    }));
-    return current !== "" && !levels.some((level) => level.slug === current)
-      ? [...options, { value: current, label: current }]
+  const screenOptions = ({ type, value }: ScreenDraft) => {
+    const options =
+      type === "question"
+        ? questions.map((question) => ({
+            value: question.id,
+            label: `${question.id}: ${question.question.title}`,
+          }))
+        : levels.map((level) => ({ value: level.slug, label: level.name }));
+    return value !== "" && !options.some((option) => option.value === value)
+      ? [...options, { value, label: value }]
       : options;
   };
 
@@ -68,12 +84,12 @@ export function CreatorSchemeFormModal({
       setValidationError("Slug is required.");
       return;
     }
-    if (levelSlugs.length === 0) {
+    if (screens.length === 0) {
       setValidationError("Add at least one screen.");
       return;
     }
-    if (levelSlugs.some((levelSlug) => !levelSlug)) {
-      setValidationError("Select a level for every screen.");
+    if (screens.some((screen) => !screen.value)) {
+      setValidationError("Select a level or dialog for every screen.");
       return;
     }
 
@@ -81,11 +97,15 @@ export function CreatorSchemeFormModal({
     onSave({
       slug: slug.trim(),
       description: description.trim(),
-      screens: levelSlugs.map((levelSlug, index) => ({
-        sequence: index + 1,
-        type: "level",
-        levelSlug,
-      })),
+      screens: screens.map((screen, index) =>
+        screen.type === "question"
+          ? {
+              sequence: index + 1,
+              type: "question",
+              questionId: screen.value,
+            }
+          : { sequence: index + 1, type: "level", levelSlug: screen.value },
+      ),
     });
   };
 
@@ -115,17 +135,24 @@ export function CreatorSchemeFormModal({
           <p className="text-xs font-semibold tracking-wide text-violet-200 uppercase">
             Screens
           </p>
-          {levelSlugs.map((levelSlug, index) => (
+          {screens.map((screen, index) => (
             <div key={index} className="flex items-center gap-2">
               <span className="w-6 text-sm text-amber-300">{index + 1}.</span>
+              <span className="w-14 text-xs text-violet-200 uppercase">
+                {screen.type === "question" ? "Dialog" : "Level"}
+              </span>
               <CustomSelect
                 className="min-w-0 flex-1"
-                value={levelSlug}
+                value={screen.value}
                 setValue={(value) => {
-                  setLevelAt(index, value);
+                  setValueAt(index, value);
                 }}
-                options={levelOptions(levelSlug)}
-                placeholder="Select level..."
+                options={screenOptions(screen)}
+                placeholder={
+                  screen.type === "question"
+                    ? "Select dialog..."
+                    : "Select level..."
+                }
                 disabled={isSaving}
               />
               <button
@@ -133,7 +160,7 @@ export function CreatorSchemeFormModal({
                 aria-label="Move screen up"
                 disabled={isSaving || index === 0}
                 onClick={() => {
-                  moveLevel(index, -1);
+                  moveScreen(index, -1);
                 }}
               >
                 <ArrowUp className="h-4 w-4" strokeWidth={2.5} aria-hidden />
@@ -141,9 +168,9 @@ export function CreatorSchemeFormModal({
               <button
                 className="flex h-8 w-8 items-center justify-center rounded-md bg-violet-500 text-sm text-white transition-colors hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50"
                 aria-label="Move screen down"
-                disabled={isSaving || index === levelSlugs.length - 1}
+                disabled={isSaving || index === screens.length - 1}
                 onClick={() => {
-                  moveLevel(index, 1);
+                  moveScreen(index, 1);
                 }}
               >
                 <ArrowDown className="h-4 w-4" strokeWidth={2.5} aria-hidden />
@@ -153,22 +180,36 @@ export function CreatorSchemeFormModal({
                 aria-label="Remove screen"
                 disabled={isSaving}
                 onClick={() => {
-                  setLevelSlugs((prev) => prev.filter((_, i) => i !== index));
+                  setScreens((prev) => prev.filter((_, i) => i !== index));
                 }}
               >
                 <X className="h-4 w-4" strokeWidth={2.5} aria-hidden />
               </button>
             </div>
           ))}
-          <button
-            className="h-8 self-start rounded-md bg-violet-500 px-3 py-1 text-[0.8rem] font-semibold text-white transition-colors hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={isSaving}
-            onClick={() => {
-              setLevelSlugs((prev) => [...prev, ""]);
-            }}
-          >
-            Add screen
-          </button>
+          <div className="flex gap-2">
+            <button
+              className="h-8 rounded-md bg-violet-500 px-3 py-1 text-[0.8rem] font-semibold text-white transition-colors hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={isSaving}
+              onClick={() => {
+                setScreens((prev) => [...prev, { type: "level", value: "" }]);
+              }}
+            >
+              Add level
+            </button>
+            <button
+              className="h-8 rounded-md bg-cyan-500 px-3 py-1 text-[0.8rem] font-semibold text-white transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={isSaving}
+              onClick={() => {
+                setScreens((prev) => [
+                  ...prev,
+                  { type: "question", value: "" },
+                ]);
+              }}
+            >
+              Add dialog
+            </button>
+          </div>
         </div>
 
         {shownError !== null && (
