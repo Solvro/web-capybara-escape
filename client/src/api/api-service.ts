@@ -3,6 +3,7 @@ import type {
   CreateScreenSequenceInput,
   LevelSummary,
   QuestionDocument,
+  QuestionNode,
   ScreenSequenceDto,
   UpdateScreenSequenceInput,
 } from "@capybara/shared";
@@ -60,6 +61,15 @@ const ApiService = {
       "/api/questions",
     );
     return response.data.questions;
+  },
+
+  async createQuestion(question: QuestionNode): Promise<QuestionDocument> {
+    const { data } = await api.post<{ question: QuestionDocument }>(
+      "/api/admin/questions",
+      { question },
+      { headers: this.headerWithAuth },
+    );
+    return data.question;
   },
 
   async getSchemes() {

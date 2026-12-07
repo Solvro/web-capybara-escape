@@ -10,6 +10,20 @@ import { useState } from "react";
 
 import { CustomInput } from "../../ui/custom-input";
 import { CustomSelect } from "../../ui/custom-select";
+import { CreatorNewDialogModal } from "./creator-new-dialog-modal";
+
+const NEW_DIALOG_VALUE = "__new_dialog__";
+const LABEL_MAX_LENGTH = 40;
+
+function getQuestionLabel({ question }: QuestionDocument) {
+  const name = question.name?.trim();
+  if (name) return name;
+
+  const title = question.title.trim().replace(/\s+/g, " ");
+  return title.length > LABEL_MAX_LENGTH
+    ? `${title.slice(0, LABEL_MAX_LENGTH)}…`
+    : title;
+}
 
 interface ScreenDraft {
   type: ScreenType;
@@ -49,8 +63,16 @@ export function CreatorSchemeFormModal({
       : [{ type: "level", value: "" }],
   );
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [createdQuestions, setCreatedQuestions] = useState<QuestionDocument[]>(
+    [],
+  );
+  const [newDialogIndex, setNewDialogIndex] = useState<number | null>(null);
 
   const setValueAt = (index: number, value: string) => {
+    if (value === NEW_DIALOG_VALUE) {
+      setNewDialogIndex(index);
+      return;
+    }
     setScreens((prev) =>
       prev.map((screen, i) => (i === index ? { ...screen, value } : screen)),
     );
@@ -66,13 +88,28 @@ export function CreatorSchemeFormModal({
     });
   };
 
+  const handleDialogCreated = (question: QuestionDocument) => {
+    setCreatedQuestions((prev) => [...prev, question]);
+    if (newDialogIndex !== null) {
+      setScreens((prev) =>
+        prev.map((screen, i) =>
+          i === newDialogIndex ? { ...screen, value: question.id } : screen,
+        ),
+      );
+    }
+    setNewDialogIndex(null);
+  };
+
   const screenOptions = ({ type, value }: ScreenDraft) => {
     const options =
       type === "question"
-        ? questions.map((question) => ({
-            value: question.id,
-            label: `${question.id}: ${question.question.title}`,
-          }))
+        ? [
+            { value: NEW_DIALOG_VALUE, label: "+ New dialog" },
+            ...[...createdQuestions, ...questions].map((question) => ({
+              value: question.id,
+              label: getQuestionLabel(question),
+            })),
+          ]
         : levels.map((level) => ({ value: level.slug, label: level.name }));
     return value !== "" && !options.some((option) => option.value === value)
       ? [...options, { value, label: value }]
@@ -233,6 +270,14 @@ export function CreatorSchemeFormModal({
           </button>
         </div>
       </div>
+      {newDialogIndex !== null && (
+        <CreatorNewDialogModal
+          onClose={() => {
+            setNewDialogIndex(null);
+          }}
+          onCreated={handleDialogCreated}
+        />
+      )}
     </div>
   );
 }
