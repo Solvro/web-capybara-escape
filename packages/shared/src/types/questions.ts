@@ -5,6 +5,7 @@ export interface QuestionOption {
 }
 
 export interface QuestionNode {
+  name?: string;
   title: string;
   pose?: string;
   options: QuestionOption[];
