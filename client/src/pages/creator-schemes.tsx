@@ -1,6 +1,7 @@
 import type {
   CreateScreenSequenceInput,
   LevelSummary,
+  QuestionDocument,
   ScreenSequenceDto,
 } from "@capybara/shared";
 import { isAxiosError } from "axios";
@@ -25,6 +26,7 @@ export function CreatorSchemes() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [levels, setLevels] = useState<LevelSummary[]>([]);
+  const [questions, setQuestions] = useState<QuestionDocument[]>([]);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editedScheme, setEditedScheme] = useState<ScreenSequenceDto | null>(
     null,
@@ -40,12 +42,14 @@ export function CreatorSchemes() {
     setIsLoading(true);
     setLoadError(null);
     try {
-      const [loadedSchemes, loadedLevels] = await Promise.all([
+      const [loadedSchemes, loadedLevels, loadedQuestions] = await Promise.all([
         api.getSchemes(),
         api.getLevels(),
+        api.getQuestions(),
       ]);
       setSchemes(loadedSchemes);
       setLevels(loadedLevels);
+      setQuestions(loadedQuestions);
     } catch (error) {
       setLoadError(getErrorMessage(error));
     } finally {
@@ -149,6 +153,7 @@ export function CreatorSchemes() {
           key={editedScheme?.id ?? "new"}
           scheme={editedScheme}
           levels={levels}
+          questions={questions}
           isSaving={isSaving}
           errorMessage={formError}
           onClose={handleCloseForm}

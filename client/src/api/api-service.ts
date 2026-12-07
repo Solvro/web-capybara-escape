@@ -2,6 +2,7 @@ import type {
   CreateLevelInput,
   CreateScreenSequenceInput,
   LevelSummary,
+  QuestionDocument,
   ScreenSequenceDto,
   UpdateScreenSequenceInput,
 } from "@capybara/shared";
@@ -52,6 +53,13 @@ const ApiService = {
       },
       { headers: this.headerWithAuth },
     );
+  },
+
+  async getQuestions(): Promise<QuestionDocument[]> {
+    const response = await api.get<{ questions: QuestionDocument[] }>(
+      "/api/questions",
+    );
+    return response.data.questions;
   },
 
   async getSchemes() {
