@@ -247,7 +247,10 @@ export function Game() {
         />
       )}
 
-      {isPaused && !introActive && endGame === null && <PauseModal />}
+      {isPaused &&
+        !introActive &&
+        endGame === null &&
+        question?.isActive !== true && <PauseModal />}
     </>
   );
 }
