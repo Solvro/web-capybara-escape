@@ -13,6 +13,16 @@ import type {
 } from "./entities.js";
 import type { Character, LobbyPhase } from "./lobby.js";
 
+export type LocalPlayerIndex = 0 | 1;
+
+export interface JoinRoomOptions {
+  name?: string;
+  character?: Character;
+  code?: string;
+  screenSequenceSlug?: string;
+  local?: boolean;
+}
+
 export const ClientMessageType = {
   Move: "move",
   GetMapInfo: "getMapInfo",
@@ -129,6 +139,7 @@ export interface MessageOnRemovePlayer {
 
 export interface MessageSetReady {
   ready: boolean;
+  playerIndex?: LocalPlayerIndex;
 }
 
 export interface MessageLobbyPlayer {
@@ -203,4 +214,16 @@ export interface MessageDemoEnded {
 
 export interface MessageMove {
   direction: Direction;
+  playerIndex?: LocalPlayerIndex;
+}
+
+export interface MessageGenerateLine {
+  playerIndex?: LocalPlayerIndex;
+}
+
+export function getLocalPlayerKey(
+  sessionId: string,
+  playerIndex: LocalPlayerIndex,
+): string {
+  return `${sessionId}:${playerIndex}`;
 }

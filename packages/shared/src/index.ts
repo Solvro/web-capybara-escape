@@ -41,6 +41,10 @@ export {
   type MessageSetReady,
   type MessageLobbyPlayer,
   type MessageLobbyState,
+  getLocalPlayerKey,
+  type LocalPlayerIndex,
+  type JoinRoomOptions,
+  type MessageGenerateLine,
 } from "./types/messages.js";
 
 export type {
