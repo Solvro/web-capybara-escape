@@ -1,11 +1,15 @@
 import {
   CHARACTERS,
+  CHARACTER_LABELS,
   Character,
   ClientMessageType,
   LEVEL_INTRO_COUNTDOWN_MS,
+  LocalPlayerIndex,
+  MessageGenerateLine,
   MessageMove,
   MessageSetReady,
   ServerMessageType,
+  getLocalPlayerKey,
   isCharacter,
 } from "@capybara/shared";
 import { Client, Room } from "@colyseus/core";
@@ -43,9 +47,15 @@ export class GameRoom extends Room<{ state: RoomState }> {
   private pendingLevel: LoadedRoom | null = null;
   private levelCountdownPending = false;
   private levelAdvancePending = false;
+  private isLocal = false;
 
   async onCreate(options: any) {
     this.collisionHandler = new CollisionHandler();
+
+    this.isLocal = options?.local === true;
+    if (this.isLocal) {
+      this.maxClients = 1;
+    }
 
     this.screenSequenceSlug = options?.screenSequenceSlug;
     this.screens = await getSequenceScreens(this.screenSequenceSlug);
@@ -70,10 +80,15 @@ export class GameRoom extends Room<{ state: RoomState }> {
       (client, message: MessageSetReady) => {
         if (this.state.phase !== "lobby") return;
 
-        const player = this.state.playerState.players.get(client.sessionId);
-        if (!player) return;
+        const keys =
+          message?.playerIndex === undefined
+            ? this.getPlayerKeys(client)
+            : [this.getPlayerKey(client, message.playerIndex)];
 
-        player.ready = !!message?.ready;
+        for (const key of keys) {
+          const player = this.state.playerState.players.get(key);
+          if (player) player.ready = !!message?.ready;
+        }
         this.broadcastLobbyState();
 
         this.tryStartGame();
@@ -84,7 +99,8 @@ export class GameRoom extends Room<{ state: RoomState }> {
       if (this.state.phase !== "playing") return;
       if (this.state.isPaused || this.state.isGameOver) return;
 
-      const player = this.state.playerState.players.get(client.sessionId);
+      const key = this.getPlayerKey(client, message.playerIndex);
+      const player = this.state.playerState.players.get(key);
       if (!player) return;
 
       const oldX = player.position.x;
@@ -94,12 +110,12 @@ export class GameRoom extends Room<{ state: RoomState }> {
         message.direction,
       );
 
-      if (this.state.movePlayer(client.sessionId, deltaX, deltaY)) {
+      if (this.state.movePlayer(key, deltaX, deltaY)) {
         const newX = player.position.x;
         const newY = player.position.y;
 
         this.broadcast(ServerMessageType.PositionUpdate, {
-          sessionId: client.sessionId,
+          sessionId: key,
           direction: message.direction,
         });
 
@@ -119,7 +135,7 @@ export class GameRoom extends Room<{ state: RoomState }> {
 
         if (this.state.cableState.doesDamageOrNotAt(newX, newY)) {
           this.broadcast(ServerMessageType.PlayerDamaged, {
-            sessionId: client.sessionId,
+            sessionId: key,
             x: newX,
             y: newY,
           });
@@ -164,12 +180,15 @@ export class GameRoom extends Room<{ state: RoomState }> {
       this.checkAllCollisions();
     });
 
-    this.onMessage(ClientMessageType.GenerateLine, (client) => {
-      this.broadcast(ServerMessageType.Line, {
-        sessionId: client.sessionId,
-        text: SpeechBubble.getInstance().pickRandomLine("neutral"),
-      });
-    });
+    this.onMessage(
+      ClientMessageType.GenerateLine,
+      (client, message: MessageGenerateLine) => {
+        this.broadcast(ServerMessageType.Line, {
+          sessionId: this.getPlayerKey(client, message?.playerIndex),
+          text: SpeechBubble.getInstance().pickRandomLine("neutral"),
+        });
+      },
+    );
 
     this.onMessage(ClientMessageType.Reset, (client) => {
       if (this.isLevelIntroActive()) return;
@@ -299,7 +318,7 @@ export class GameRoom extends Room<{ state: RoomState }> {
 
   private startQuestion() {
     this.state.isPaused = true;
-    this.awaitingQuestion = new Set(this.state.playerState.players.keys());
+    this.awaitingQuestion = this.getConnectedSessionIds();
     this.broadcast(ServerMessageType.QuestionStart, this.getQuestionInfo());
   }
 
@@ -367,7 +386,7 @@ export class GameRoom extends Room<{ state: RoomState }> {
   private waitForLevelIntro() {
     this.state.isPaused = true;
     this.levelCountdownPending = false;
-    this.awaitingLevelReady = new Set(this.state.playerState.players.keys());
+    this.awaitingLevelReady = this.getConnectedSessionIds();
   }
 
   private loadLevel(roomData: LoadedRoom) {
@@ -380,17 +399,14 @@ export class GameRoom extends Room<{ state: RoomState }> {
 
     this.state.loadRoomFromJson(this.roomData);
 
-    this.clients.forEach((c) => {
-      const player = this.state.playerState.players.get(c.sessionId);
-      if (player) {
-        const startPos =
-          this.state.startingPositions[
-            player.index % this.state.startingPositions.length
-          ];
-        player.position.x = startPos.x;
-        player.position.y = startPos.y;
-      }
-    });
+    for (const player of this.state.playerState.players.values()) {
+      const startPos =
+        this.state.startingPositions[
+          player.index % this.state.startingPositions.length
+        ];
+      player.position.x = startPos.x;
+      player.position.y = startPos.y;
+    }
 
     this.broadcast(ServerMessageType.LasersUpdated, { lasers: [] });
     this.broadcast(ServerMessageType.RoomReset, {
@@ -404,26 +420,78 @@ export class GameRoom extends Room<{ state: RoomState }> {
       throw new Error("Room already in progress.");
     }
 
-    const character = this.resolveCharacter(options?.character);
-    if (!character) {
-      throw new Error("Requested character is already taken.");
+    if ((options?.local === true) !== this.isLocal) {
+      throw new Error("Room mode mismatch.");
     }
 
-    this.state.spawnNewPlayer(client.sessionId, options?.name, character);
-    const player = this.state.playerState.players.get(client.sessionId);
+    if (this.isLocal) {
+      if (this.state.playerState.players.size > 0) {
+        throw new Error("Local room is full.");
+      }
+
+      CHARACTERS.forEach((character, index) => {
+        this.addPlayer(
+          getLocalPlayerKey(client.sessionId, index as LocalPlayerIndex),
+          CHARACTER_LABELS[character],
+          character,
+        );
+      });
+    } else {
+      const character = this.resolveCharacter(options?.character);
+      if (!character) {
+        throw new Error("Requested character is already taken.");
+      }
+
+      this.addPlayer(client.sessionId, options?.name, character);
+    }
+
+    this.updateLobbyMetadata();
+    this.broadcastLobbyState();
+  }
+
+  private addPlayer(key: string, name: string, character: Character) {
+    this.state.spawnNewPlayer(key, name, character);
+    const player = this.state.playerState.players.get(key);
 
     this.broadcast(ServerMessageType.OnAddPlayer, {
-      sessionId: client.sessionId,
+      sessionId: key,
       playerName: player.name,
       position: player.position,
       index: player.index,
       character: player.character as Character,
     });
 
-    this.updateLobbyMetadata();
-    this.broadcastLobbyState();
+    console.log(key, "joined as", player.character);
+  }
 
-    console.log(client.sessionId, "joined as", player.character);
+  private getPlayerKey(client: Client, playerIndex?: LocalPlayerIndex) {
+    if (!this.isLocal) return client.sessionId;
+    return getLocalPlayerKey(client.sessionId, playerIndex === 1 ? 1 : 0);
+  }
+
+  private getPlayerKeys(client: Client) {
+    if (!this.isLocal) return [client.sessionId];
+    return [
+      getLocalPlayerKey(client.sessionId, 0),
+      getLocalPlayerKey(client.sessionId, 1),
+    ];
+  }
+
+  private getConnectedSessionIds() {
+    return new Set(
+      [...this.state.playerState.players.keys()].map(
+        (key) => key.split(":")[0],
+      ),
+    );
+  }
+
+  private removePlayersOf(client: Client) {
+    for (const key of this.getPlayerKeys(client)) {
+      if (this.state.playerState.players.has(key)) {
+        this.state.despawnPlayer(key);
+      }
+      this.broadcast(ServerMessageType.OnRemovePlayer, { sessionId: key });
+    }
   }
 
   async onLeave(client: Client, code?: number) {
@@ -436,22 +504,14 @@ export class GameRoom extends Room<{ state: RoomState }> {
       }
     }
 
+    this.removePlayersOf(client);
+
     if (this.state.phase === "lobby") {
-      if (this.state.playerState.players.has(client.sessionId)) {
-        this.state.despawnPlayer(client.sessionId);
-      }
-      this.broadcast(ServerMessageType.OnRemovePlayer, {
-        sessionId: client.sessionId,
-      });
       this.updateLobbyMetadata();
       this.broadcastLobbyState();
       return;
     }
 
-    this.broadcast(ServerMessageType.OnRemovePlayer, {
-      sessionId: client.sessionId,
-    });
-    this.state.despawnPlayer(client.sessionId);
     if (this.awaitingLevelReady.delete(client.sessionId)) {
       this.startLevelCountdown();
     }
@@ -507,7 +567,8 @@ export class GameRoom extends Room<{ state: RoomState }> {
 
   private tryStartGame() {
     if (this.state.phase !== "lobby") return;
-    if (this.state.playerState.players.size < this.maxClients) return;
+    //if (this.state.playerState.players.size < this.maxClients) return;
+    if (this.state.playerState.players.size < CHARACTERS.length) return;
 
     const allReady = Array.from(this.state.playerState.players.values()).every(
       (player) => player.ready,
