@@ -241,4 +241,92 @@ describe("GameRoom", () => {
 
     assert.strictEqual(room.state.isPaused, true);
   });
+
+  async function startLocalGame(room: any, client: any) {
+    client.send("setReady", { ready: true });
+    await room.waitForNextPatch();
+    client.send("levelReady");
+    await client.waitForMessage("countdownStart");
+    room.clock.currentTime -= LEVEL_INTRO_COUNTDOWN_MS;
+    room.clock.tick();
+    await room.waitForNextPatch();
+  }
+
+  it("local: one client gets two players and the game starts", async () => {
+    const room = await colyseus.createRoom<RoomState>("game_room", {
+      local: true,
+    });
+    const client = await colyseus.connectTo(room, { local: true });
+    ignoreBroadcasts(client);
+    await room.waitForNextPatch();
+
+    const players = room.state.playerState.players;
+    assert.strictEqual(players.size, 2);
+    assert.strictEqual(players.get(`${client.sessionId}:0`)?.character, "sol");
+    assert.strictEqual(players.get(`${client.sessionId}:1`)?.character, "vron");
+
+    await startLocalGame(room, client);
+    assert.strictEqual(room.state.phase, "playing");
+    assert.strictEqual(room.state.isPaused, false);
+  });
+
+  it("local: playerIndex moves the right player, reset brings both back", async () => {
+    const room = await colyseus.createRoom<RoomState>("game_room", {
+      local: true,
+    });
+    const client = await colyseus.connectTo(room, { local: true });
+    ignoreBroadcasts(client);
+    await room.waitForNextPatch();
+    await startLocalGame(room, client);
+
+    const p0 = room.state.playerState.players.get(`${client.sessionId}:0`);
+    const p1 = room.state.playerState.players.get(`${client.sessionId}:1`);
+    assert.ok(p0 && p1);
+    const start0 = { x: p0.position.x, y: p0.position.y };
+    const start1 = { x: p1.position.x, y: p1.position.y };
+
+    let moved = false;
+    for (const direction of ["down", "up", "left", "right"] as const) {
+      client.send("move", { direction, playerIndex: 1 });
+      await room.waitForNextPatch();
+      if (p1.position.x !== start1.x || p1.position.y !== start1.y) {
+        moved = true;
+        break;
+      }
+    }
+    assert.ok(moved, "player 1 should move");
+    assert.deepStrictEqual({ x: p0.position.x, y: p0.position.y }, start0);
+
+    client.send("reset");
+    await room.waitForNextPatch();
+    assert.deepStrictEqual({ x: p1.position.x, y: p1.position.y }, start1);
+  });
+
+  it("local: leaving removes both players", async () => {
+    const room = await colyseus.createRoom<RoomState>("game_room", {
+      local: true,
+    });
+    room.autoDispose = false;
+    const client = await colyseus.connectTo(room, { local: true });
+    ignoreBroadcasts(client);
+    await room.waitForNextPatch();
+    assert.strictEqual(room.state.playerState.players.size, 2);
+
+    await client.leave();
+    await room.waitForNextPatch();
+
+    assert.strictEqual(room.state.playerState.players.size, 0);
+  });
+
+  it("local room rejects other clients, online room rejects local clients", async () => {
+    const local = await colyseus.createRoom<RoomState>("game_room", {
+      local: true,
+    });
+    const owner = await colyseus.connectTo(local, { local: true });
+    ignoreBroadcasts(owner);
+    await assert.rejects(colyseus.connectTo(local, { name: "Intruder" }));
+
+    const online = await colyseus.createRoom<RoomState>("game_room", {});
+    await assert.rejects(colyseus.connectTo(online, { local: true }));
+  });
 });
